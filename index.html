@@ -704,6 +704,17 @@
       msg = 'حصلت مشكلة في الاتصال بجوجل. جرّب تاني.';
     }
     bubble('err', msg, {cta:{label:'افتح الإعدادات', fn:openSheet}});
+    if(err && (err.status || err.message)){
+      var detail = (err.status ? ('HTTP ' + err.status + ' · ') : '') + String(err.message || '').slice(0, 180);
+      var d = document.createElement('div');
+      d.className = 'msg err';
+      d.style.fontSize = '10.5px';
+      d.style.opacity = '.75';
+      d.setAttribute('dir', 'ltr');
+      d.textContent = detail;
+      logEl.appendChild(d);
+      requestAnimationFrame(function(){ logEl.scrollTop = logEl.scrollHeight; });
+    }
   }
 
   /* ---------- speech out ---------- */
