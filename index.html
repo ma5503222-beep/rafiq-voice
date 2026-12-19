@@ -707,20 +707,75 @@
   }
 
   /* ---------- speech out ---------- */
+  /* find the audio payload wherever the response nests it */
   function findAudio(j){
-    if(j && j.output_audio && j.output_audio.data) return j.output_audio.data;
-    var steps = (j && j.steps) || [];
-    for(var i = steps.length - 1; i >= 0; i--){
-      var cs = (steps[i] && steps[i].content) || [];
-      for(var k = cs.length - 1; k >= 0; k--){
-        if(cs[k] && cs[k].data) return cs[k].data;
+    var found = null;
+    function walk(o, depth){
+      if(found || !o || typeof o !== 'object' || depth > 8) return;
+      if(Object.prototype.toString.call(o) === '[object Array]'){
+        for(var i = o.length - 1; i >= 0; i--) walk(o[i], depth + 1);
+        return;
       }
+      if(typeof o.data === 'string' && o.data.length > 500){
+        var t = String(o.type || o.mime_type || o.mimeType || '');
+        if(!t || t.indexOf('audio') === 0) found = o.data;
+      }
+      if(found) return;
+      for(var k in o){ if(k !== 'data') walk(o[k], depth + 1); }
     }
-    if(j && j.output && j.output.data) return j.output.data;
-    return null;
+    walk(j, 0);
+    return found;
   }
 
-  function ttsGemini(text){
+  /* raw PCM16 mono -> WAV base64 */
+  function pcmToWavB64(b64, sr){
+    var bin = atob(b64);
+    var n = bin.length - (bin.length % 2);
+    var buf = new ArrayBuffer(44 + n);
+    var dv = new DataView(buf);
+    var str = function(off, s){ for(var i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVE'); str(12, 'fmt ');
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true);
+    dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    str(36, 'data'); dv.setUint32(40, n, true);
+    var bytes = new Uint8Array(buf);
+    for(var k = 0; k < n; k++) bytes[44 + k] = bin.charCodeAt(k);
+    return toBase64(bytes);
+  }
+
+  /* fallback TTS through generateContent (older TTS models) */
+  function ttsGenerate(text){
+    var models = ['gemini-2.5-flash-tts', 'gemini-2.5-flash-preview-tts'];
+    var i = 0;
+    function next(){
+      if(i >= models.length) return Promise.reject(new Error('no tts model'));
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + models[i++] + ':generateContent';
+      var body = {
+        contents:[{role:'user', parts:[{text:text}]}],
+        generationConfig:{
+          responseModalities:['AUDIO'],
+          speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName: cfg.voice}}}
+        }
+      };
+      return fetch(url, {method:'POST', headers:apiKeyHeader(), body:JSON.stringify(body)})
+        .then(function(r){ if(!r.ok) throw new Error('tts ' + r.status); return r.json(); })
+        .then(function(j){
+          var cand = (j.candidates || [])[0] || {};
+          var parts = (cand.content && cand.content.parts) || [];
+          var inline = (parts[0] && (parts[0].inlineData || parts[0].inline_data)) || null;
+          if(!inline || !inline.data) throw new Error('no inline audio');
+          var mime = String(inline.mimeType || inline.mime_type || 'audio/L16;rate=24000');
+          if(mime.indexOf('audio/wav') === 0) return inline.data;
+          var sr = parseInt((mime.match(/rate=(\d+)/) || [])[1] || '24000', 10);
+          return pcmToWavB64(inline.data, sr);
+        })
+        .catch(function(){ return next(); });
+    }
+    return next();
+  }
+
+  function ttsInteractions(text){
     var base = {
       model:'gemini-3.8-flash-lite-tts',
       response_format:{type:'audio'},
@@ -751,6 +806,10 @@
       }).catch(function(){ return next(); });
     }
     return next();
+  }
+
+  function ttsGemini(text){
+    return ttsInteractions(text).catch(function(){ return ttsGenerate(text); });
   }
 
   function playB64(b64){
