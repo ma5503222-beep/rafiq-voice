@@ -790,12 +790,13 @@
     var base = {
       model:'gemini-3.8-flash-lite-tts',
       response_format:{type:'audio'},
-      generation_config:{speech_config:[{voice: cfg.voice}]},
-      store:false
+      generation_config:{speech_config:[{voice: cfg.voice}]}
     };
+    var rich = [{type:'user_input', content:[{type:'text', text:text,
+        annotations:[{type:'speech_metadata', style:'natural Egyptian Arabic dialect, warm and conversational, quick pace'}]}]}];
     var shapes = [
-      {input:[{type:'user_input', content:[{type:'text', text:text,
-        annotations:[{type:'speech_metadata', style:'natural Egyptian Arabic dialect, warm and conversational, quick pace'}]}]}]},
+      {input:rich, store:false},
+      {input:rich},
       {input:[{type:'text', text:text}]}
     ];
     var i = 0;
